@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>صفحه‌ی کمکی مجید (صدا و دوربین)</title>
+<style>
+body{font-family:Tahoma,Vazirmatn,sans-serif;margin:0;padding:16px;background:#0F1B33;color:#fff;text-align:center}
+h1{font-size:17px;margin:4px 0 12px}button{font:inherit;padding:12px 22px;border:0;border-radius:12px;background:#2F6FED;color:#fff;font-size:16px;cursor:pointer;margin:6px}
+button.s{background:#41506f}#tx{min-height:70px;margin:12px 0;padding:10px;background:#ffffff14;border-radius:10px;font-size:18px;line-height:1.9}
+video{width:100%;max-height:60vh;background:#000;border-radius:10px}.m{opacity:.8;font-size:13px;line-height:1.9}#st{margin:8px 0;min-height:22px}
+.pm{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:10px 0}.pm span{padding:6px 12px;border-radius:20px;background:#ffffff1c;font-size:13px}.ok{background:#16a34a!important}.no{background:#b91c1c!important}
+</style></head><body>
+<h1 id="ttl">🎤 صدا</h1>
+<div id="st" class="m"></div>
+<div id="setup" style="display:none">
+  <div class="m">این صفحه فقط <b>یک‌بار</b> از Chrome اجازه می‌گیرد؛ بعد از آن، همیشه (بدون پرسش دوباره) برای مجید کار می‌کند.</div>
+  <div class="pm"><span id="pmMic">🎤 میکروفون: …</span><span id="pmCam">📷 دوربین: …</span></div>
+  <button id="grant">✅ دادن اجازه‌ی میکروفون و دوربین (یک‌بار)</button>
+  <div class="m" id="hint"></div>
+</div>
+<div id="voice" style="display:none"><div id="tx">…</div><button id="go">🎤 شروع صحبت</button><button class="s" id="stop">⏹ پایان</button><div class="m">پس از پایان، متن در کادر «مجید» می‌نشیند؛ آن‌جا بخوانید و تأیید کنید.</div></div>
+<div id="scan" style="display:none"><video id="v" autoplay playsinline muted></video><div class="m">بارکد یا QR را مقابل دوربین بگیرید؛ خودکار خوانده می‌شود.</div></div>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search), M = q.get('m'), mode = M === 'scan' ? 'scan' : M === 'setup' ? 'setup' : 'voice', $ = function (i) { return document.getElementById(i); };
+  function post(o) { o.mj = 'helper'; try { (window.opener || window.parent).postMessage(o, '*'); } catch (e) {} }
+  function err(t) { $('st').textContent = '❌ ' + t; post({ kind: 'err', text: t }); }
+  var DENY = 'اجازه داده نشده است. در Chrome: نشانی‌بار ← آیکن قفل/تنظیمات سایت ← میکروفون و دوربین را روی «اجازه» بگذارید؛ یا به chrome://settings/content بروید و همین سایت را از فهرست «مسدود» حذف کنید؛ سپس صفحه را دوباره باز کنید.';
+  var ERR = { 'not-allowed': DENY, 'service-not-allowed': 'سرویس تشخیص گفتار مجاز نیست (VPN/تحریم یا تنظیمات مرورگر).', 'network': 'اتصال به سرویس گفتار گوگل برقرار نشد (شبکه/تحریم؛ با VPN روشن امتحان کنید).', 'no-speech': 'صدایی شنیده نشد.', 'audio-capture': 'میکروفنی پیدا نشد.', 'language-not-supported': 'زبان فارسی پشتیبانی نمی‌شود.' };
+  var FA = { granted: 'مجاز ✔', prompt: 'هنوز پرسیده نشده', denied: 'مسدود ✖', unknown: 'نامشخص' };
+  // وضعیت اجازه‌ها (Chrome این وضعیت را برای همین نشانیِ ثابت به خاطر می‌سپارد)
+  function perm(name) { try { return navigator.permissions.query({ name: name }).then(function (p) { return p.state; }).catch(function () { return 'unknown'; }); } catch (e) { return Promise.resolve('unknown'); } }
+  function perms() { return Promise.all([perm('microphone'), perm('camera')]).then(function (a) { return { mic: a[0], cam: a[1] }; }); }
+  function show(p) { $('pmMic').textContent = '🎤 میکروفون: ' + FA[p.mic]; $('pmMic').className = p.mic === 'granted' ? 'ok' : p.mic === 'denied' ? 'no' : ''; $('pmCam').textContent = '📷 دوربین: ' + FA[p.cam]; $('pmCam').className = p.cam === 'granted' ? 'ok' : p.cam === 'denied' ? 'no' : ''; if (p.mic === 'denied' || p.cam === 'denied') $('hint').textContent = DENY; }
+  function ask(c) { if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject({ name: 'NotSupportedError' }); return navigator.mediaDevices.getUserMedia(c).then(function (s) { s.getTracks().forEach(function (t) { t.stop(); }); return 'granted'; }); }
+  function nm(e) { var n = (e && (e.name || e.message) || '').toString(); return /NotAllowed|Permission/i.test(n) ? 'not-allowed' : /NotFound/i.test(n) ? 'audio-capture' : n; }
+
+  if (mode === 'setup') {
+    $('ttl').textContent = '🔐 راه‌اندازی یک‌باره‌ی صدا و دوربین'; $('setup').style.display = 'block';
+    var refresh = function () { return perms().then(function (p) { show(p); post({ kind: 'perm', mic: p.mic, cam: p.cam }); return p; }); };
+    refresh();
+    $('grant').onclick = function () {
+      $('st').textContent = '⏳ منتظر پاسخ شما به پنجره‌ی Chrome (آیکن بالای نشانی‌بار) …';
+      var res = { mic: 'unknown', cam: 'unknown' };
+      ask({ audio: true }).then(function () { res.mic = 'granted'; }, function (e) { res.mic = nm(e); })
+        .then(function () { return ask({ video: true }).then(function () { res.cam = 'granted'; }, function (e) { res.cam = nm(e); }); })
+        .then(refresh).then(function (p) { if (res.mic === 'granted') p.mic = 'granted'; if (res.cam === 'granted') p.cam = 'granted'; show(p); var okAll = p.mic === 'granted' && p.cam === 'granted'; $('st').textContent = okAll ? '✔ انجام شد؛ از این به بعد دیگر پرسیده نمی‌شود. می‌توانید این پنجره را ببندید.' : '⚠ همه‌ی اجازه‌ها داده نشد (' + (res.mic === 'granted' ? '' : 'میکروفون ') + (res.cam === 'granted' ? '' : 'دوربین') + ').'; post({ kind: 'setup', ok: okAll, mic: p.mic, cam: p.cam }); if (okAll) setTimeout(function () { try { window.close(); } catch (e) {} }, 1500); });
+    };
+  } else if (mode === 'voice') {
+    $('ttl').textContent = '🎤 صدا → متن'; $('voice').style.display = 'block';
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition, rec, text = '';
+    if (!SR) { err('این مرورگر تشخیص گفتار ندارد. از Chrome یا Edge استفاده کنید، یا با کیبورد گوشی/Win+H تایپ صوتی کنید.'); }
+    else {
+      $('go').onclick = function () {
+        text = ''; $('tx').textContent = '…'; rec = new SR(); rec.lang = 'fa-IR'; rec.interimResults = true; rec.continuous = false;
+        rec.onstart = function () { $('st').textContent = '🔴 در حال شنیدن…'; };
+        rec.onresult = function (e) { var t = ''; for (var i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; text = t; $('tx').textContent = t; post({ kind: 'voice', text: t, final: false }); };
+        rec.onerror = function (e) { err(ERR[e.error] || ('خطا: ' + e.error)); };
+        rec.onend = function () { $('st').textContent = '⏹ تمام شد'; if (text) { post({ kind: 'voice', text: text, final: true }); setTimeout(function () { try { window.close(); } catch (e) {} }, 700); } };
+        try { rec.start(); } catch (e) { err('شروع نشد: ' + e.message); }
+      };
+      $('stop').onclick = function () { try { rec.stop(); } catch (e) {} };
+      // اگر اجازه از قبل داده شده، خودکار و بدون هیچ کلیکی شروع می‌شود؛ وگرنه یک‌بار می‌پرسد
+      perm('microphone').then(function (s) {
+        if (s === 'denied') return err(DENY);
+        if (s === 'granted') return setTimeout(function () { $('go').click(); }, 250);
+        $('st').textContent = 'برای اولین بار روی «شروع صحبت» بزنید و در پنجره‌ی Chrome «اجازه» را انتخاب کنید (فقط همین یک‌بار).';
+      });
+    }
+  } else {
+    $('ttl').textContent = '📷 اسکن بارکد / QR'; $('scan').style.display = 'block';
+    var done = false, v = $('v'), c = document.createElement('canvas');
+    function jsq() { return new Promise(function (ok) { if (window.jsQR) return ok(); var s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js'; s.onload = ok; s.onerror = ok; document.head.appendChild(s); }); }
+    perm('camera').then(function (s) { if (s === 'denied') { err(DENY); return null; } if (s === 'prompt') $('st').textContent = 'در پنجره‌ی Chrome روی «اجازه» بزنید (فقط همین یک‌بار).'; return navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }).then(function (st) {
+      if (!st) return; $('st').textContent = '';
+      v.srcObject = st; var bd = 'BarcodeDetector' in window ? new BarcodeDetector() : null; if (!bd) jsq();
+      (function tick() {
+        if (done) return;
+        if (v.readyState >= 2 && v.videoWidth) {
+          c.width = v.videoWidth; c.height = v.videoHeight; var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(v, 0, 0);
+          var p = bd ? bd.detect(c).then(function (r) { return r.length ? r[0].rawValue : ''; }).catch(function () { return ''; }) : Promise.resolve(window.jsQR ? (function () { var d = x.getImageData(0, 0, c.width, c.height), r = jsQR(d.data, c.width, c.height); return r ? r.data : ''; })() : '');
+          p.then(function (t) { if (t && !done) { done = true; st.getTracks().forEach(function (k) { k.stop(); }); $('st').textContent = '✔ خوانده شد'; post({ kind: 'scan', text: t }); setTimeout(function () { try { window.close(); } catch (e) {} }, 600); } else setTimeout(tick, 250); });
+        } else setTimeout(tick, 250);
+      })();
+    }).catch(function (e) { err(ERR[nm(e)] || ('دوربین باز نشد: ' + (e.name || e.message))); });
+  }
+})();
+</script></body></html>
